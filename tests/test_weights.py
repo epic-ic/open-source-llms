@@ -1,10 +1,18 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from slurm_llm.config import ConfigError, Profile
-from slurm_llm.weights import download_entry, model_path, prepare_weights, state_path, validate_gguf
+from slurm_llm.weights import (
+    download_entry,
+    download_signature,
+    model_path,
+    prepare_weights,
+    state_path,
+    validate_gguf,
+)
 
 
 class WeightTests(unittest.TestCase):
@@ -91,7 +99,28 @@ class WeightTests(unittest.TestCase):
             prepare_weights(self.root, selected, "Q5")
         self.assertIn("Q5/*.gguf", download.call_args.args[0])
         self.assertEqual(model_path(self.root, selected), first)
-        self.assertEqual(state_path(self.root, selected).read_text().strip(), str(first))
+        self.assertEqual(json.loads(state_path(self.root, selected).read_text())["path"], str(first))
+
+    def test_each_include_pattern_gets_its_own_flag(self):
+        self.create("models/model.gguf")
+        selected = Profile(
+            "custom",
+            {
+                "download": {
+                    "repo": "org/model",
+                    "directory": "models",
+                    "include": ["*.json", "*.gguf"],
+                    "entrypoint": "*.gguf",
+                },
+            },
+        )
+        with (
+            patch("slurm_llm.weights.hf_command", return_value=["hf"]),
+            patch("slurm_llm.weights.run") as download,
+        ):
+            prepare_weights(self.root, selected)
+        command = download.call_args.args[0]
+        self.assertEqual(command[-4:], ["--include", "*.json", "--include", "*.gguf"])
 
     def test_failed_download_does_not_replace_prepared_model(self):
         first = self.create("models/Q4/model.gguf")
@@ -109,7 +138,7 @@ class WeightTests(unittest.TestCase):
         )
         metadata = state_path(self.root, selected)
         metadata.parent.mkdir(parents=True)
-        metadata.write_text(str(first) + "\n")
+        metadata.write_text(json.dumps({"path": str(first), "download": download_signature(selected)}) + "\n")
         with (
             patch("slurm_llm.weights.hf_command", return_value=["hf"]),
             patch("slurm_llm.weights.run"),
