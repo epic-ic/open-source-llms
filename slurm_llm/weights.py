@@ -42,9 +42,12 @@ def validate_checkpoint(path: Path) -> Path:
             weights = data.get("weight_map") if isinstance(data, dict) else None
             if not isinstance(weights, dict) or not weights:
                 raise ValueError("weight_map must be a nonempty object")
+            root = path.resolve()
             for shard in weights.values():
                 if not isinstance(shard, str) or not shard or Path(shard).is_absolute() or ".." in Path(shard).parts:
                     raise ValueError("weight_map must contain relative shard filenames")
+                if not (path / shard).resolve().is_relative_to(root):
+                    raise ValueError("weight_map shard resolves outside the checkpoint")
             shards = set(weights.values())
         except (OSError, ValueError) as exc:
             raise ConfigError(f"Cannot read {index}: {exc}") from exc
@@ -65,6 +68,10 @@ def state_path(root: Path, profile: Profile) -> Path:
     return root / ".tools" / "profiles" / profile.id / "model.path"
 
 
+def download_signature(profile: Profile) -> str:
+    return json.dumps(profile.download, sort_keys=True, default=str)
+
+
 def download_entry(root: Path, profile: Profile, quant: str | None = None) -> Path:
     directory = resolve_path(root, profile.format_download(profile.download["directory"], quant))
     if profile.backend == "vllm":
@@ -82,7 +89,12 @@ def model_path(root: Path, profile: Profile, override: str | None = None) -> Pat
         return validate(resolve_path(root, override or profile.model["file"]))
     state = state_path(root, profile)
     if state.is_file():
-        return validate(resolve_path(root, state.read_text().strip()))
+        try:
+            saved = json.loads(state.read_text())
+        except ValueError:
+            saved = None
+        if isinstance(saved, dict) and saved.get("download") == download_signature(profile):
+            return validate(resolve_path(root, saved["path"]))
     return download_entry(root, profile)
 
 
@@ -135,6 +147,7 @@ def prepare_weights(root: Path, profile: Profile, quant: str | None = None) -> P
             cwd=root,
         )
         entry = download_entry(root, profile, quant)
-    atomic_write(state_path(root, profile), str(entry) + "\n")
+    state = {"path": str(entry), "download": download_signature(profile)}
+    atomic_write(state_path(root, profile), json.dumps(state) + "\n")
     print(f"Prepared model: {entry}")
     return entry

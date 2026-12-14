@@ -101,7 +101,7 @@ LLAMA_ONLY = {
     "flash_attn": "vLLM selects its attention backend; override with vllm.env",
 }
 REQUIRED_DOWNLOAD = ("repo", "directory", "entrypoint")
-VLLM_INCLUDE = ("*.json", "*.safetensors", "*.jinja", "*.txt", "*.model", "*.tiktoken", "*.py")
+VLLM_INCLUDE = ("*.json", "*.safetensors", "*.bin", "*.pt", "*.jinja", "*.txt", "*.model", "*.tiktoken", "*.py")
 VLLM_STRINGS = (
     "dtype",
     "quantization",
